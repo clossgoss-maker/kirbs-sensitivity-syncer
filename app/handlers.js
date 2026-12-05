@@ -46,6 +46,7 @@ function makeHandlers(st, makeCtx, host = {}) {
       builtin: !!g.builtin,
       community: !!g.community,
       inLibrary: !!g.inLibrary,
+      extras: g.extras || null,
       fileIds: Object.keys(g.files || {}),
     };
   }

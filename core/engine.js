@@ -117,6 +117,40 @@ function computeValues(game, prefs) {
     warnings.push(`FOV changes this game's sensitivity. It was calibrated at FOV ${calFov} and you're now setting ${out.fov}, so the cm/360 will be off. Recalibrate in Set up, or keep its FOV at ${calFov}.`);
   }
   if (out.source === 'calculated' && game.community && !game.preset) out.source = 'shared yaw';
+
+  // extra settings: your chosen value, or the profile's default (null = leave it alone)
+  out.extras = extraValues(game, gp);
+  for (const x of game.extras || []) {
+    const val = out.extras[x.key];
+    if (val != null && x.range && (val < x.range[0] || val > x.range[1])) warnings.push(`${x.label || x.key} ${val} is outside what the game allows (${x.range[0]} to ${x.range[1]}).`);
+    // these change the sensitivity too, so the calibration only holds at the values it was made at
+    const was = cal && cal.extras ? cal.extras[x.key] : null;
+    if (game.fovAffectsSens && val != null && was != null && Math.abs(val - was) > 1e-6) {
+      warnings.push(`${x.label || x.key} changes this game's sensitivity. It was calibrated at ${was} and is now ${val}, so the cm/360 will be off. Recalibrate in Set up.`);
+    }
+  }
+  return out;
+}
+
+/** Values for a game's extra settings: { key: number|null }. Your choice wins over the profile default. */
+function extraValues(game, gp = {}) {
+  const out = {};
+  for (const x of game.extras || []) {
+    const mine = gp.extras ? gp.extras[x.key] : null;
+    out[x.key] = mine != null ? Number(mine) : x.value != null ? Number(x.value) : null;
+  }
+  return out;
+}
+
+/** What each extra setting is set to in the config right now: { key: number|null }. */
+function readExtras(game, prefs, ctx) {
+  const out = {};
+  for (const x of game.extras || []) {
+    out[x.key] = null;
+    const f = filesFor(game, x.file, prefs, ctx)[0];
+    if (!f) continue;
+    try { const h = E.findKey(fs.readFileSync(f, 'utf8'), x.key, { section: x.section }); out[x.key] = h.length ? h[0].value : null; } catch { /* unreadable */ }
+  }
   return out;
 }
 
@@ -215,6 +249,7 @@ function status(game, prefs, ctx) {
     custom: !!game.custom,
     found: game.apply === 'manual' && !Object.keys(game.files || {}).length ? null : anyFound,
     current: readCurrent(game, prefs, ctx),
+    extrasNow: game.extras && game.extras.length ? readExtras(game, prefs, ctx) : null,
     pending: anyFound ? pendingChanges(game, prefs, ctx) : null,
     files,
     values: v,
@@ -267,6 +302,11 @@ function plan(game, prefs, ctx) {
   }
   if (v.fov != null && game.fov && game.fov.file) {
     wanted.push({ fileId: game.fov.file, key: game.fov.key, value: v.fov, section: game.fov.section, decimals: game.fov.decimals ?? 4, insert: game.fov.insert });
+  }
+  // extra settings kept at a chosen value (e.g. Deadlock's r_aspectratio); added back if an update removed them
+  for (const x of game.extras || []) {
+    const val = v.extras[x.key];
+    if (val != null) wanted.push({ fileId: x.file, key: x.key, value: val, section: x.section, decimals: x.decimals ?? 4, insert: x.insert });
   }
   if (!wanted.length) { result.errors.push(...(v.warnings.length ? v.warnings : ['Nothing to change.'])); return result; }
 
@@ -427,6 +467,6 @@ function deleteCustomGame(id, st) {
 }
 
 module.exports = {
-  BUILTIN, PRESETS, store, allGames, computeValues, fovAfterApply, effectiveYaw, filesFor, status, plan, apply,
+  BUILTIN, PRESETS, store, allGames, computeValues, fovAfterApply, extraValues, readExtras, effectiveYaw, filesFor, status, plan, apply,
   listBackups, restore, saveCustomGame, deleteCustomGame, slug, readCurrent, pendingChanges,
 };

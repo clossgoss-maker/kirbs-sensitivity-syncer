@@ -97,6 +97,33 @@
       "notes": "Settings live in a binary save file, so the app reads them but doesn't write them. Type the value in-game. Yaw 0.001 per slider point."
     },
     {
+      "id": "deadlock",
+      "name": "Deadlock",
+      "process": ["deadlock.exe"],
+      "yaw": null,
+      "apply": "file",
+      "files": {
+        "cfg": {
+          "paths": [
+            "{STEAM}/userdata/*/1422450/local/cfg/user_convars_0_slot0.vcfg",
+            "{STEAM}/userdata/*/1422450/remote/user_convars.vcfg"
+          ],
+          "editAll": true
+        },
+        "gameinfo": { "paths": ["{STEAMLIB}/steamapps/common/Deadlock/game/citadel/gameinfo.gi"] }
+      },
+      "sens": { "file": "cfg", "keys": ["sensitivity"], "insert": "vcfg", "range": [0.05, 8] },
+      "fov": null,
+      "fovAffectsSens": true,
+      "extras": [
+        { "file": "cfg", "key": "citadel_camera_hero_fov", "label": "Camera FOV", "decimals": 0, "range": [75, 90], "insert": "vcfg",
+          "hint": "The in-game Camera FOV slider." },
+        { "file": "gameinfo", "key": "r_aspectratio", "label": "r_aspectratio", "decimals": 4, "range": [1, 10], "insert": "convars",
+          "hint": "Widens the view beyond the slider. Lives in ConVars in game/citadel/gameinfo.gi; game updates can remove it, and Apply puts it back." }
+      ],
+      "notes": "Sensitivity depends on Camera FOV and r_aspectratio, so set those in Set up first, then calibrate with the same values entered on mouse-sensitivity.com. Close the game before applying."
+    },
+    {
       "id": "valorant",
       "name": "Valorant",
       "process": ["VALORANT-Win64-Shipping.exe"],

@@ -103,7 +103,7 @@ function findKeyLines(text, key, { section } = {}) {
 /**
  * Set a numeric key. Replaces all occurrences (optionally only within `section`).
  * If missing and `insert` is given, inserts it using that style:
- *   insert: 'source' | 'ini' | 'vcfg'
+ *   insert: 'source' | 'ini' | 'vcfg' | 'convars' (same as vcfg; also finds an unquoted ConVars block)
  * Returns { text, changed: [{line, from, to}], inserted: bool }
  */
 function setKey(text, key, value, { section, decimals = 6, insert } = {}) {
@@ -154,8 +154,9 @@ function setKey(text, key, value, { section, decimals = 6, insert } = {}) {
         while (end - 1 > at && lines[end - 1].trim() === '') end--;
         lines.splice(end, 0, `${key}=${str}`);
       }
-    } else if (insert === 'vcfg') {
-      const at = lines.findIndex((l) => /^\s*"convars"\s*$/.test(l));
+    } else if (insert === 'vcfg' || insert === 'convars') {
+      // a "convars" block (vcfg) or a ConVars block (Source 2 gameinfo.gi): add the key as the block's first line
+      const at = lines.findIndex((l) => /^\s*"?convars"?\s*$/i.test(l));
       const brace = at === -1 ? -1 : lines.findIndex((l, i) => i > at && l.trim() === '{');
       if (brace === -1) throw new Error(`Could not find a "convars" block to add ${key} to`);
       const indent = (lines[brace].match(/^\s*/)[0] || '') + '\t';

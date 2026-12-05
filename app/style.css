@@ -98,6 +98,8 @@ button.link { background: none; border: none; padding: 0; color: var(--mute); te
 .notebtn { background: none; border: none; padding: 0 0 0 8px; color: var(--mute); font: 12px var(--sans); cursor: pointer; box-shadow: none; }
 .notebtn:hover:not(:disabled) { background: none; color: var(--accent); }
 .keytable.history td { font-size: 12.5px; }
+.keytable.extras td { vertical-align: top; }
+.keytable .mute, .sheet .mute { color: var(--mute); }
 .keytable.history tr.hnote td { color: var(--mute); font-size: 12px; border-bottom: 1px solid var(--line); padding-top: 0; }
 .keytable.history tr:has(+ tr.hnote) td { border-bottom: none; }
 .tag.shared { color: var(--number); border-color: rgba(241, 191, 91, .5); }

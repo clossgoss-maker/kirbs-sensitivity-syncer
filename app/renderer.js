@@ -199,11 +199,12 @@ const MS_URL = 'https://www.mouse-sensitivity.com/';
 let selfCopied = null; // text our own copy buttons put on the clipboard, so we don't pick it up again
 
 /** Copy buttons for the numbers the site's calculator needs, plus a button to open it. */
-function calcHelp(gameName, fov = null) {
+function calcHelp(gameName, fov = null, extras = []) {
   const chip = (label, value, id = '') => `<button class="small chipbtn" ${id ? `id="${id}"` : ''} data-copy="${esc(value)}" title="Copy">${esc(label)} <span>⧉</span></button>`;
   return `<div class="calchelp">
     <button class="small primary" data-open-calc>Open calculator</button>
     ${gameName ? chip(gameName, gameName) : ''}${chip(`${S.prefs.cm360} cm/360`, S.prefs.cm360)}${chip(`${S.prefs.dpi} DPI`, S.prefs.dpi)}${fov != null ? chip(`FOV ${fov}`, fov, 'fovChip') : ''}
+    ${extras.filter((x) => x.value != null).map((x) => chip(`${x.label} ${x.value}`, x.value, `exchip-${x.key}`)).join('')}
     <span class="mute">Copy the result there and it fills in here by itself.</span>
   </div>`;
 }
@@ -291,7 +292,7 @@ function scalingBlock(g) {
     </div>
     <div data-pane="paste">
       <p>On mouse-sensitivity.com, convert to <b>${S.prefs.cm360} cm/360 at ${S.prefs.dpi} DPI</b> for this game and paste the number it gives you. The app learns the game's scaling from it, so later changes to your cm/360 still work.</p>
-      ${calcHelp(g ? g.name : null)}
+      ${calcHelp(g ? g.name : null, null, g ? extrasFor(g).map((x) => ({ key: x.key, label: x.label || x.key, value: x.keep })) : [])}
       <div class="row"><input id="pasteVal" type="number" step="any" placeholder="e.g. 0.4719" />
         <label class="toggle"><input type="checkbox" id="pasteFixed" /> <span>Use this exact number, never recalculate</span></label></div>
     </div>
@@ -360,6 +361,40 @@ function readScaling(root) {
 }
 
 // ---------------- per-game setup ----------------
+// A game's extra settings (e.g. Deadlock's Camera FOV and r_aspectratio) with the value in the config now
+// and the value to keep it at (yours, or what's in the config if you haven't chosen one).
+function extrasFor(g) {
+  const gp = g.gamePrefs || {};
+  return (g.extras || []).map((x) => {
+    const now = g.extrasNow ? g.extrasNow[x.key] : null;
+    const mine = gp.extras ? gp.extras[x.key] : null;
+    return { ...x, now, keep: mine != null ? mine : now };
+  });
+}
+
+function extrasBlock(g) {
+  const xs = extrasFor(g);
+  if (!xs.length) return '';
+  return `<h3>1. Settings that change the sensitivity</h3>
+    <p>Set these first, then calibrate below with the <b>same values</b> entered on mouse-sensitivity.com. Apply keeps them at these values, and puts them back if a game update removes them.</p>
+    <table class="keytable extras">
+      <tr><th>Setting</th><th>In config now</th><th>Keep at</th></tr>
+      ${xs.map((x) => `<tr>
+        <td><b>${esc(x.label || x.key)}</b> <span class="mono mute">${esc(x.key)}</span>${x.hint ? `<div class="mute" style="font-size:12px">${esc(x.hint)}</div>` : ''}</td>
+        <td class="mono">${x.now != null ? esc(x.now) : '<span class="mute">not set</span>'}</td>
+        <td><input type="number" step="any" data-extra="${esc(x.key)}" value="${x.keep != null ? esc(x.keep) : ''}" placeholder="leave alone"
+          ${x.range ? `min="${x.range[0]}" max="${x.range[1]}" title="${x.range[0]} to ${x.range[1]}"` : ''} style="width:110px" /></td>
+      </tr>`).join('')}
+    </table>`;
+}
+
+/** The extra values typed in the Set up dialog: { key: number|null } (empty = leave the setting alone). */
+function readExtras(root) {
+  const out = {};
+  root.querySelectorAll('input[data-extra]').forEach((i) => { const v = parseFloat(i.value); out[i.dataset.extra] = Number.isFinite(v) ? v : null; });
+  return out;
+}
+
 function openSetup(id) {
   const g = S.games.find((x) => x.id === id);
   const gp = g.gamePrefs || {};
@@ -379,6 +414,7 @@ function openSetup(id) {
     <h2>${esc(g.name)}</h2><p>${esc(g.notes)}</p>
     <h3>Config file${g.fileIds.length > 1 ? 's' : ''}</h3>${fileBlocks}
     ${g.community || g.inLibrary ? `<h3>Shared library history</h3>${historyTable((S.history || []).filter((e) => e.id === g.id))}` : ''}
+    ${extrasBlock(g)}
     ${scalingBlock(g)}
     <div class="foot">
       ${g.backups ? `<button id="restoreBtn">Restore last backup (${g.backups})</button>` : ''}
@@ -402,11 +438,24 @@ function openSetup(id) {
     renderGames(); openSetup(id);
   }));
   root.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('click', () => api.showFile(b.dataset.show)));
+  // the calculator copy buttons follow the extra values as you type them
+  root.querySelectorAll('input[data-extra]').forEach((i) => i.addEventListener('input', () => {
+    const chip = root.querySelector(`#exchip-${CSS.escape(i.dataset.extra)}`);
+    if (!chip || i.value === '') return;
+    const x = (g.extras || []).find((e) => e.key === i.dataset.extra);
+    chip.dataset.copy = i.value;
+    chip.innerHTML = `${esc(x ? x.label || x.key : i.dataset.extra)} ${esc(i.value)} <span>⧉</span>`;
+  }));
   $('#saveSetup').addEventListener('click', async () => {
     const sc = readScaling(root);
-    // remember the FOV this calibration was made at
-    if (sc && sc.patch.calibration && g.fovForCal != null) sc.patch.calibration.fov = g.fovForCal;
-    if (sc) S = await api.setGamePrefs(id, sc.patch);
+    const patch = sc ? { ...sc.patch } : {};
+    if ((g.extras || []).length) patch.extras = readExtras(root);
+    // remember the FOV and extra settings this calibration was made at
+    if (patch.calibration) {
+      if (g.fovForCal != null) patch.calibration.fov = g.fovForCal;
+      if (patch.extras) patch.calibration.extras = patch.extras;
+    }
+    if (Object.keys(patch).length) S = await api.setGamePrefs(id, patch);
     closeModal(); renderGames();
   });
   $('#resetScale')?.addEventListener('click', async () => { S = await api.setGamePrefs(id, { calibration: null, manualSens: null }); closeModal(); renderGames(); });

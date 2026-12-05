@@ -535,3 +535,56 @@ test('read current settings -> cm/360 (incl. binary .sav)', () => {
   assert.ok(hit && hit.readOnly);
   assert.strictEqual(hit.keys[0].key, 'GameplayOption.Controls.MouseSensitivity');
 });
+
+// ---------- Deadlock: extra settings (Camera FOV + r_aspectratio in gameinfo.gi ConVars) ----------
+const GAMEINFO = '"GameInfo"\r\n{\r\n\tConVars\r\n\t{\t \r\n\t\t"rate"\r\n\t\t{\r\n\t\t\t"min"\t\t"133120"\r\n\t\t}\r\n\t\t"sv_minrate"\t"133120"\r\n\t}\r\n}\r\n';
+
+test('editor: r_aspectratio goes into the ConVars block, and is updated in place after that', () => {
+  const r = Ed.setKey(GAMEINFO, 'r_aspectratio', 2.7, { insert: 'convars', decimals: 4 });
+  assert.ok(r.inserted);
+  assert.match(r.text, /\tConVars\r\n\t\{\t \r\n\t\t"r_aspectratio"\t\t"2\.7"\r\n\t\t"rate"/); // first line of ConVars, above "rate"
+  assert.match(r.text, /"sv_minrate"\t"133120"/);
+  // the way you typed it (no indent) is found and updated
+  const mine = GAMEINFO.replace('\t\t"rate"', '"r_aspectratio" "2.7"\r\n\t\t"rate"');
+  assert.deepStrictEqual(Ed.findKey(mine, 'r_aspectratio').map((h) => h.value), [2.7]);
+  const r2 = Ed.setKey(mine, 'r_aspectratio', 2.5, { insert: 'convars', decimals: 4 });
+  assert.ok(!r2.inserted && r2.changed.length === 1);
+  assert.match(r2.text, /^"r_aspectratio" "2\.5"\r$/m);
+});
+
+test('Deadlock: extra settings are kept, re-added after an update, and guard the calibration', () => {
+  const m = fakeMachine();
+  const cfg = path.join(m.steam, 'userdata', '12345', '1422450', 'local', 'cfg', 'user_convars_0_slot0.vcfg');
+  const gi = path.join(m.lib2, 'steamapps', 'common', 'Deadlock', 'game', 'citadel', 'gameinfo.gi');
+  fs.mkdirSync(path.dirname(cfg), { recursive: true }); fs.mkdirSync(path.dirname(gi), { recursive: true });
+  fs.writeFileSync(cfg, '"config"\n{\n\t"convars"\n\t{\n\t\t"citadel_camera_hero_fov"\t\t"90"\n\t\t"m_yaw"\t\t"0.022"\n\t\t"sensitivity"\t\t"0.96999997"\n\t}\n}\n');
+  fs.writeFileSync(gi, GAMEINFO.replace('\t\t"rate"', '"r_aspectratio" "2.7"\r\n\t\t"rate"'));
+  const g = E.allGames(m.st).find((x) => x.id === 'deadlock');
+  assert.ok(g && g.builtin && g.fovAffectsSens);
+  const st0 = E.status(g, m.st.getPrefs(), m.ctx);
+  assert.deepStrictEqual(st0.extrasNow, { citadel_camera_hero_fov: 90, r_aspectratio: 2.7 });
+  assert.strictEqual(st0.current.sens, 0.96999997);
+
+  // keep 90 / 2.7, calibrated there (site says 1.1 for 30 cm/360 at 800 DPI)
+  const cal = { sens: 1.1, cm360: 30, dpi: 800, extras: { citadel_camera_hero_fov: 90, r_aspectratio: 2.7 } };
+  const prefs = { ...m.st.getPrefs(), cm360: 30, dpi: 800, games: { deadlock: { calibration: cal, extras: { citadel_camera_hero_fov: 90, r_aspectratio: 2.7 } } } };
+  let v = E.computeValues(g, prefs);
+  near(v.sens, 1.1, 1e-6);
+  assert.deepStrictEqual(v.warnings, []);
+
+  // a game update wiped the line: Apply puts it back (and sets the sensitivity)
+  fs.writeFileSync(gi, GAMEINFO);
+  assert.ok(E.pendingChanges(g, prefs, m.ctx).some((p) => p.key === 'r_aspectratio' && p.from == null));
+  const r = E.apply(g, prefs, m.ctx, m.st);
+  assert.ok(r.applied, JSON.stringify(r.errors));
+  assert.match(fs.readFileSync(gi, 'utf8'), /ConVars\r\n\t\{\t \r\n\t\t"r_aspectratio"\t\t"2\.7"\r\n/);
+  assert.match(fs.readFileSync(cfg, 'utf8'), /"sensitivity"\t\t"1\.1"/);
+  assert.deepStrictEqual(E.pendingChanges(g, prefs, m.ctx), []);
+
+  // changing r_aspectratio after calibrating: warn, the sensitivity no longer matches
+  v = E.computeValues(g, { ...prefs, games: { deadlock: { ...prefs.games.deadlock, extras: { citadel_camera_hero_fov: 90, r_aspectratio: 2.4 } } } });
+  assert.ok(v.warnings.some((w) => /r_aspectratio changes this game's sensitivity. It was calibrated at 2\.7/.test(w)), v.warnings.join());
+  // not set = leave it alone
+  v = E.computeValues(g, { ...prefs, games: { deadlock: { calibration: cal } } });
+  assert.deepStrictEqual(v.extras, { citadel_camera_hero_fov: null, r_aspectratio: null });
+});
